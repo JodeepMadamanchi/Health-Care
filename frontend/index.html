@@ -7,7 +7,8 @@
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
 <body>
-  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <div id="toast-container" class="toast-container" aria-live="polite" role="status"></div>
 
   <!-- AUTHENTICATION SCREEN -->
   <main id="auth-screen" class="auth-screen">
@@ -54,30 +55,30 @@
       <div class="auth-card">
         <div class="demo-cta-block">
           <div class="demo-cta-label">Instant Evaluation Access</div>
-          <button id="demo-login-btn" class="btn btn-demo btn-full" type="button">
-            <span>⚡ One-Click Demo Login</span>
-            <small>Sign in immediately as Dr. Ananya Deshmukh (Regional Coordinator)</small>
-          </button>
+        <button id="demo-login-btn" class="btn btn-demo btn-full" type="button">
+          <span><span aria-hidden="true">⚡</span> One-Click Demo Login</span>
+          <small>Sign in immediately as Dr. Ananya Deshmukh (Regional Coordinator)</small>
+        </button>
         </div>
 
         <div class="auth-divider"><span>OR SIGN IN / REGISTER ACCOUNT</span></div>
 
-        <div class="auth-tabs" role="tablist">
-          <button id="tab-signin" class="auth-tab active" type="button" role="tab">Sign In</button>
-          <button id="tab-signup" class="auth-tab" type="button" role="tab">Sign Up</button>
+        <div class="auth-tabs" role="tablist" aria-label="Authentication Mode">
+          <button id="tab-signin" class="auth-tab active" type="button" role="tab" aria-selected="true" aria-controls="signin-form">Sign In</button>
+          <button id="tab-signup" class="auth-tab" type="button" role="tab" aria-selected="false" aria-controls="signup-form">Sign Up</button>
         </div>
 
-        <div id="auth-error" class="alert alert-error hidden"></div>
+        <div id="auth-error" class="alert alert-error hidden" role="alert"></div>
 
         <!-- Sign In Form -->
         <form id="signin-form" class="auth-form">
           <div class="field">
             <label for="signin-email">Work Email</label>
-            <input id="signin-email" type="email" required placeholder="ananya.deshmukh@medpulse.in" />
+            <input id="signin-email" type="email" required aria-required="true" placeholder="ananya.deshmukh@medpulse.in" />
           </div>
           <div class="field">
             <label for="signin-password">Password</label>
-            <input id="signin-password" type="password" required placeholder="Enter password" />
+            <input id="signin-password" type="password" required aria-required="true" placeholder="Enter password" />
           </div>
           <button type="submit" class="btn btn-primary btn-full">Sign In to MedPulse AI</button>
         </form>
@@ -119,51 +120,51 @@
 
   <!-- MAIN APPLICATION SHELL -->
   <div id="app-screen" class="app-shell hidden">
-    <aside class="sidebar">
+    <aside class="sidebar" aria-label="Primary Sidebar">
       <div class="sidebar-brand">
-        <div class="brand-logo">MP</div>
+        <div class="brand-logo" aria-hidden="true">MP</div>
         <div>
           <div class="brand-title">MedPulse AI</div>
           <div class="brand-sub">Supply Intelligence</div>
         </div>
       </div>
 
-      <nav class="sidebar-nav" id="sidebar-nav">
-        <button class="nav-item active" data-view="overview" type="button">
+      <nav class="sidebar-nav" id="sidebar-nav" aria-label="Primary Navigation" role="tablist">
+        <button class="nav-item active" data-view="overview" type="button" role="tab" aria-selected="true" aria-controls="view-overview">
           <span>Command Center</span>
         </button>
-        <button class="nav-item" data-view="stockouts" type="button">
+        <button class="nav-item" data-view="stockouts" type="button" role="tab" aria-selected="false" aria-controls="view-stockouts">
           <span>Stockout Watchlist</span>
           <span class="nav-badge badge-critical" id="nav-badge-critical">0</span>
         </button>
-        <button class="nav-item" data-view="expiry" type="button">
+        <button class="nav-item" data-view="expiry" type="button" role="tab" aria-selected="false" aria-controls="view-expiry">
           <span>FEFO Expiry Radar</span>
           <span class="nav-badge badge-warning" id="nav-badge-expiry">0</span>
         </button>
-        <button class="nav-item" data-view="transfers" type="button">
+        <button class="nav-item" data-view="transfers" type="button" role="tab" aria-selected="false" aria-controls="view-transfers">
           <span>Smart Redistribution</span>
           <span class="nav-badge badge-info" id="nav-badge-transfers">0</span>
         </button>
-        <button class="nav-item" data-view="swaps" type="button">
+        <button class="nav-item" data-view="swaps" type="button" role="tab" aria-selected="false" aria-controls="view-swaps">
           <span>Safe Medicine Swaps</span>
           <span class="nav-badge badge-warning" id="nav-badge-swaps">0</span>
         </button>
-        <button class="nav-item" data-view="resilience" type="button">
+        <button class="nav-item" data-view="resilience" type="button" role="tab" aria-selected="false" aria-controls="view-resilience">
           <span>Resilience &amp; Demand</span>
           <span class="nav-badge badge-critical" id="nav-badge-resilience">0</span>
         </button>
-        <button class="nav-item" data-view="governance" type="button">
+        <button class="nav-item" data-view="governance" type="button" role="tab" aria-selected="false" aria-controls="view-governance">
           <span>Governance &amp; Sandbox</span>
         </button>
-        <button class="nav-item" data-view="procurement" type="button">
+        <button class="nav-item" data-view="procurement" type="button" role="tab" aria-selected="false" aria-controls="view-procurement">
           <span>Procurement Planner</span>
           <span class="nav-badge badge-neutral" id="nav-badge-procurement">0</span>
         </button>
-        <button class="nav-item" data-view="ai" type="button">
+        <button class="nav-item" data-view="ai" type="button" role="tab" aria-selected="false" aria-controls="view-ai">
           <span>AI Decision Intel</span>
           <span class="nav-badge badge-accent" id="nav-badge-ai">0</span>
         </button>
-        <button class="nav-item" data-view="audit" type="button">
+        <button class="nav-item" data-view="audit" type="button" role="tab" aria-selected="false" aria-controls="view-audit">
           <span>Audit &amp; Preferences</span>
         </button>
       </nav>
@@ -185,6 +186,7 @@
           <p id="view-subtitle" class="topbar-sub">Live SQLite-backed Bengaluru last-mile inventory telemetry</p>
         </div>
         <div class="topbar-controls">
+          <label for="facility-filter" class="sr-only">Filter by hospital facility</label>
           <select id="facility-filter" class="select-control" aria-label="Filter by facility">
             <option value="">All Facilities (Bengaluru Network)</option>
           </select>
@@ -194,10 +196,10 @@
         </div>
       </header>
 
-      <div class="content-area">
+      <main id="main-content" tabindex="-1" class="content-area">
         <!-- VIEW 1: OVERVIEW -->
-        <section id="view-overview" class="view-section">
-          <div id="kpi-strip" class="kpi-grid"></div>
+        <section id="view-overview" class="view-section" aria-labelledby="view-title">
+          <div id="kpi-strip" class="kpi-grid" aria-live="polite" role="status"></div>
 
           <div class="section-block">
             <div class="section-header">
@@ -234,13 +236,16 @@
                 <p class="muted-note">Days to Stockout = Usable Batch Stock ÷ Daily Consumption Rate</p>
               </div>
               <div class="filter-bar">
+                <label for="stockout-search" class="sr-only">Search medicine or hospital</label>
                 <input id="stockout-search" type="search" class="input-sm" placeholder="Search medicine or hospital..." />
+                <label for="stockout-ven-filter" class="sr-only">Filter by VEN clinical priority</label>
                 <select id="stockout-ven-filter" class="select-control">
                   <option value="ALL">All VEN Priorities</option>
                   <option value="V">V · Vital Only</option>
                   <option value="E">E · Essential Only</option>
                   <option value="N">N · Non-Essential Only</option>
                 </select>
+                <label for="stockout-severity-filter" class="sr-only">Filter by stockout severity</label>
                 <select id="stockout-severity-filter" class="select-control">
                   <option value="ALL">All Severities</option>
                   <option value="CRITICAL">Critical Only</option>
@@ -251,16 +256,17 @@
             </div>
             <div class="table-wrap">
               <table class="data-table">
+                <caption class="sr-only">Predictive Stockout Watchlist across facilities and medicines</caption>
                 <thead>
                   <tr>
-                    <th>Facility &amp; Lead Staff</th>
-                    <th>Medicine</th>
-                    <th>Usable Stock</th>
-                    <th>Burn Rate / Day</th>
-                    <th>Days to Stockout</th>
-                    <th>Projected Stockout</th>
-                    <th>Severity</th>
-                    <th>Actions</th>
+                    <th scope="col">Facility &amp; Lead Staff</th>
+                    <th scope="col">Medicine</th>
+                    <th scope="col">Usable Stock</th>
+                    <th scope="col">Burn Rate / Day</th>
+                    <th scope="col">Days to Stockout</th>
+                    <th scope="col">Projected Stockout</th>
+                    <th scope="col">Severity</th>
+                    <th scope="col">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="stockouts-tbody"></tbody>
@@ -281,18 +287,19 @@
             </div>
             <div class="table-wrap">
               <table class="data-table">
+                <caption class="sr-only">Batch-level FEFO Expiry Intelligence</caption>
                 <thead>
                   <tr>
-                    <th>Batch Code</th>
-                    <th>Facility</th>
-                    <th>Medicine</th>
-                    <th>Batch Qty</th>
-                    <th>Expiry Date</th>
-                    <th>Days Left</th>
-                    <th>Consumable Before Expiry</th>
-                    <th>At-Risk Expiry Units</th>
-                    <th>Value at Risk</th>
-                    <th>Status</th>
+                    <th scope="col">Batch Code</th>
+                    <th scope="col">Facility</th>
+                    <th scope="col">Medicine</th>
+                    <th scope="col">Batch Qty</th>
+                    <th scope="col">Expiry Date</th>
+                    <th scope="col">Days Left</th>
+                    <th scope="col">Consumable Before Expiry</th>
+                    <th scope="col">At-Risk Expiry Units</th>
+                    <th scope="col">Value at Risk</th>
+                    <th scope="col">Status</th>
                   </tr>
                 </thead>
                 <tbody id="expiry-tbody"></tbody>
@@ -320,16 +327,17 @@
             </div>
             <div class="table-wrap">
               <table class="data-table">
+                <caption class="sr-only">Dispatched Inter-Facility Transfers Ledger</caption>
                 <thead>
                   <tr>
-                    <th>ID</th>
-                    <th>Medicine &amp; Batch</th>
-                    <th>Route</th>
-                    <th>Qty (Usable)</th>
-                    <th>Donor Shield</th>
-                    <th>Cold-Chain</th>
-                    <th>Approved By</th>
-                    <th>Timestamp</th>
+                    <th scope="col">ID</th>
+                    <th scope="col">Medicine &amp; Batch</th>
+                    <th scope="col">Route</th>
+                    <th scope="col">Qty (Usable)</th>
+                    <th scope="col">Donor Shield</th>
+                    <th scope="col">Cold-Chain</th>
+                    <th scope="col">Approved By</th>
+                    <th scope="col">Challan / Sign-Off</th>
                   </tr>
                 </thead>
                 <tbody id="transfers-history-tbody"></tbody>
@@ -346,14 +354,15 @@
             </div>
             <div class="table-wrap">
               <table class="data-table">
+                <caption class="sr-only">Bengaluru Courier and Cold-Chain Corridor Matrix</caption>
                 <thead>
                   <tr>
-                    <th>Corridor</th>
-                    <th>Distance</th>
-                    <th>Transit Time</th>
-                    <th>2°C–8°C Capable</th>
-                    <th>Box Holdover</th>
-                    <th>Status / Rerouter</th>
+                    <th scope="col">Corridor</th>
+                    <th scope="col">Distance</th>
+                    <th scope="col">Transit Time</th>
+                    <th scope="col">2°C–8°C Capable</th>
+                    <th scope="col">Box Holdover</th>
+                    <th scope="col">Status / Rerouter</th>
                   </tr>
                 </thead>
                 <tbody id="routes-tbody"></tbody>
@@ -380,15 +389,16 @@
             </div>
             <div class="table-wrap">
               <table class="data-table">
+                <caption class="sr-only">Approved Therapeutic Substitutions Ledger</caption>
                 <thead>
                   <tr>
-                    <th>ID</th>
-                    <th>Facility</th>
-                    <th>Primary → Substitute</th>
-                    <th>Allocated Qty</th>
-                    <th>Dose Rule</th>
-                    <th>Pharmacist Notes</th>
-                    <th>Approved By</th>
+                    <th scope="col">ID</th>
+                    <th scope="col">Facility</th>
+                    <th scope="col">Primary → Substitute</th>
+                    <th scope="col">Allocated Qty</th>
+                    <th scope="col">Dose Rule</th>
+                    <th scope="col">Pharmacist Notes</th>
+                    <th scope="col">Approved By</th>
                   </tr>
                 </thead>
                 <tbody id="swaps-history-tbody"></tbody>
@@ -440,13 +450,14 @@
               </div>
               <div class="table-wrap">
                 <table class="data-table">
+                  <caption class="sr-only">Upcoming Surgery and Ward Admission Demand</caption>
                   <thead>
                     <tr>
-                      <th>Facility</th>
-                      <th>Medicine</th>
-                      <th>Type</th>
-                      <th>Patients</th>
-                      <th>Window</th>
+                      <th scope="col">Facility</th>
+                      <th scope="col">Medicine</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Patients</th>
+                      <th scope="col">Window</th>
                     </tr>
                   </thead>
                   <tbody id="admissions-tbody"></tbody>
@@ -496,18 +507,19 @@
             </div>
             <div class="table-wrap">
               <table class="data-table">
+                <caption class="sr-only">Intelligent Procurement Planning Table</caption>
                 <thead>
                   <tr>
-                    <th>Facility</th>
-                    <th>Medicine</th>
-                    <th>On Hand</th>
-                    <th>ROP (LT + Safety)</th>
-                    <th>Net Transfer Adj.</th>
-                    <th>Effective Stock</th>
-                    <th>Remaining Deficit</th>
-                    <th>Rec. Order Qty</th>
-                    <th>Est. Cost</th>
-                    <th>Status / Action</th>
+                    <th scope="col">Facility</th>
+                    <th scope="col">Medicine</th>
+                    <th scope="col">On Hand</th>
+                    <th scope="col">ROP (LT + Safety)</th>
+                    <th scope="col">Net Transfer Adj.</th>
+                    <th scope="col">Effective Stock</th>
+                    <th scope="col">Remaining Deficit</th>
+                    <th scope="col">Rec. Order Qty</th>
+                    <th scope="col">Est. Cost</th>
+                    <th scope="col">Status / Action</th>
                   </tr>
                 </thead>
                 <tbody id="procurement-tbody"></tbody>
@@ -521,16 +533,17 @@
             </div>
             <div class="table-wrap">
               <table class="data-table">
+                <caption class="sr-only">Purchase Orders Ledger</caption>
                 <thead>
                   <tr>
-                    <th>PO #</th>
-                    <th>Facility</th>
-                    <th>Medicine</th>
-                    <th>Qty</th>
-                    <th>Total Cost</th>
-                    <th>Status</th>
-                    <th>Approved By</th>
-                    <th>Action</th>
+                    <th scope="col">PO #</th>
+                    <th scope="col">Facility</th>
+                    <th scope="col">Medicine</th>
+                    <th scope="col">Qty</th>
+                    <th scope="col">Total Cost</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Approved By</th>
+                    <th scope="col">Action</th>
                   </tr>
                 </thead>
                 <tbody id="po-history-tbody"></tbody>
@@ -595,13 +608,14 @@
             </div>
             <div class="table-wrap">
               <table class="data-table">
+                <caption class="sr-only">Immutable Supply Chain Audit Trail</caption>
                 <thead>
                   <tr>
-                    <th>Time (UTC)</th>
-                    <th>Event</th>
-                    <th>User &amp; Role</th>
-                    <th>Facility</th>
-                    <th>Summary</th>
+                    <th scope="col">Time (UTC)</th>
+                    <th scope="col">Event</th>
+                    <th scope="col">User &amp; Role</th>
+                    <th scope="col">Facility</th>
+                    <th scope="col">Summary</th>
                   </tr>
                 </thead>
                 <tbody id="audit-tbody"></tbody>
@@ -609,16 +623,19 @@
             </div>
           </div>
         </section>
-      </div>
+      </main>
+      <footer class="app-footer">
+        <span>MedPulse AI · Last-Mile Medicine Supply Intelligence · Bengaluru Public Hospital Network</span>
+      </footer>
     </div>
   </div>
 
-  <!-- MODAL: RECEIVE BATCH -->
-  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+  <!-- MODAL -->
+  <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-card">
       <div class="modal-header">
         <h3 id="modal-title">Modal</h3>
-        <button id="modal-close-btn" class="btn btn-ghost btn-sm" type="button">✕</button>
+        <button id="modal-close-btn" class="btn btn-ghost btn-sm" type="button" aria-label="Close dialog">✕</button>
       </div>
       <div id="modal-body"></div>
     </div>

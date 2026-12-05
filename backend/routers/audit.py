@@ -1,6 +1,8 @@
 """Procurement execution and immutable audit log routes."""
 
-from fastapi import APIRouter, Depends
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Query
 
 from backend.database import get_db
 from backend.schemas import CreateProcurementOrderRequest, UserResponse
@@ -14,7 +16,11 @@ router = APIRouter(prefix="/api", tags=["Procurement & Audit"])
 
 
 @router.get("/procurement/orders")
-def list_procurement_orders(_: UserResponse = Depends(get_current_user)):
+def list_procurement_orders(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    _: UserResponse = Depends(get_current_user),
+):
     """List persisted purchase orders with approving user attribution."""
     with get_db() as conn:
         rows = conn.execute(
@@ -27,7 +33,9 @@ def list_procurement_orders(_: UserResponse = Depends(get_current_user)):
             JOIN facilities f ON p.facility_id = f.id
             JOIN users u ON p.approved_by_user_id = u.id
             ORDER BY p.id DESC
-            """
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
         ).fetchall()
     return {"orders": [dict(r) for r in rows]}
 
@@ -51,7 +59,11 @@ def mark_procurement_received(
 
 
 @router.get("/audit-logs")
-def list_audit_logs(_: UserResponse = Depends(get_current_user)):
+def list_audit_logs(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    _: UserResponse = Depends(get_current_user),
+):
     """Return immutable SQLite audit log entries."""
     with get_db() as conn:
         rows = conn.execute(
@@ -60,7 +72,8 @@ def list_audit_logs(_: UserResponse = Depends(get_current_user)):
             FROM audit_logs a
             LEFT JOIN facilities f ON a.facility_id = f.id
             ORDER BY a.id DESC
-            LIMIT 100
-            """
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
         ).fetchall()
     return {"audit_logs": [dict(r) for r in rows]}

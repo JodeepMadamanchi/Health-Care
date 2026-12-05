@@ -1,6 +1,8 @@
 """Batch 3 operational controls: Fridge/Heatwave, Route Disruptions, Surges, and Admissions."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.database import get_db, record_audit_log, utc_now_iso
 from backend.schemas import (
@@ -143,7 +145,11 @@ def toggle_surge(
 
 
 @router.get("/admissions")
-def list_admissions(_: UserResponse = Depends(get_current_user)):
+def list_admissions(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    _: UserResponse = Depends(get_current_user),
+):
     """Feature 15: List scheduled surgeries, maternity admissions, and chronic cycles."""
     with get_db() as conn:
         rows = conn.execute(
@@ -155,7 +161,9 @@ def list_admissions(_: UserResponse = Depends(get_current_user)):
             JOIN medicines m ON sa.medicine_id = m.id
             WHERE sa.is_active = 1
             ORDER BY sa.scheduled_days_ahead ASC, sa.id DESC
-            """
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
         ).fetchall()
     return {"admissions": [dict(r) for r in rows]}
 

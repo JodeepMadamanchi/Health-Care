@@ -1,7 +1,8 @@
 """Feature 3 & Feature 4 transactional execution: transfers, procurement, stock updates."""
 
+from __future__ import annotations
+
 from datetime import date, timedelta
-import sqlite3
 from typing import Any
 from fastapi import HTTPException, status
 

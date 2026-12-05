@@ -226,6 +226,8 @@ def get_dashboard(
 @router.get("/stockouts")
 def get_stockouts(
     facility_id: int | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: UserResponse = Depends(get_current_user),
 ):
     """Feature 1: Predictive Stockout Intelligence."""
@@ -233,12 +235,14 @@ def get_stockouts(
         stockouts, _ = compute_stockout_and_expiry(conn, prefs=current_user.preferences)
     if facility_id is not None:
         stockouts = [s for s in stockouts if s["facility_id"] == facility_id]
-    return {"stockouts": stockouts}
+    return {"stockouts": stockouts[offset : offset + limit]}
 
 
 @router.get("/expiry")
 def get_expiry_intelligence(
     facility_id: int | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: UserResponse = Depends(get_current_user),
 ):
     """Feature 2: Batch-level FEFO Expiry Intelligence."""
@@ -247,7 +251,7 @@ def get_expiry_intelligence(
     if facility_id is not None:
         expiry_batches = [b for b in expiry_batches if b["facility_id"] == facility_id]
     return {
-        "expiry_batches": expiry_batches,
+        "expiry_batches": expiry_batches[offset : offset + limit],
         "total_at_risk_units": round(
             sum(b["at_risk_expiry_units"] for b in expiry_batches), 2
         ),
@@ -260,6 +264,8 @@ def get_expiry_intelligence(
 @router.get("/procurement")
 def get_procurement_plan(
     facility_id: int | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: UserResponse = Depends(get_current_user),
 ):
     """Feature 4: Intelligent Procurement Planning."""
@@ -267,7 +273,7 @@ def get_procurement_plan(
         plan = compute_procurement_plan(conn, prefs=current_user.preferences)
     if facility_id is not None:
         plan = [p for p in plan if p["facility_id"] == facility_id]
-    return {"procurement_plan": plan}
+    return {"procurement_plan": plan[offset : offset + limit]}
 
 
 @router.get("/ai-insights")

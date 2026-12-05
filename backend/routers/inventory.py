@@ -55,6 +55,8 @@ def get_medicines(_: UserResponse = Depends(get_current_user)):
 def get_batches(
     facility_id: int | None = Query(default=None),
     medicine_id: int | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     current_user: UserResponse = Depends(get_current_user),
 ):
     """Return batch-level inventory sorted by FEFO risk."""
@@ -64,7 +66,7 @@ def get_batches(
         expiry = [b for b in expiry if b["facility_id"] == facility_id]
     if medicine_id is not None:
         expiry = [b for b in expiry if b["medicine_id"] == medicine_id]
-    return {"batches": expiry}
+    return {"batches": expiry[offset : offset + limit]}
 
 
 @router.post("/inventory/batches", status_code=201)

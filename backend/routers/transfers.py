@@ -1,8 +1,10 @@
 """Feature 3 Smart Resource Redistribution routes."""
 
-from fastapi import APIRouter, Depends
+from __future__ import annotations
 
-from backend.database import get_db
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from backend.database import get_db, record_audit_log, utc_now_iso
 from backend.schemas import (
     ApproveSubstitutionRequest,
     ApproveTransferRequest,
@@ -41,7 +43,11 @@ def validate_transfer(
 
 
 @router.get("/transfers")
-def list_transfers(_: UserResponse = Depends(get_current_user)):
+def list_transfers(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    _: UserResponse = Depends(get_current_user),
+):
     """Return persisted transfer history with user attribution."""
     with get_db() as conn:
         rows = conn.execute(
@@ -55,7 +61,9 @@ def list_transfers(_: UserResponse = Depends(get_current_user)):
             JOIN facilities tf ON t.target_facility_id = tf.id
             JOIN users u ON t.approved_by_user_id = u.id
             ORDER BY t.id DESC
-            """
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
         ).fetchall()
     return {"transfers": [dict(r) for r in rows]}
 
@@ -75,9 +83,6 @@ def coordinator_signoff(
     current_user: UserResponse = Depends(get_current_user),
 ):
     """Feature 19: Dual-tier Regional Coordinator sign-off on a dispatched transfer."""
-    from fastapi import HTTPException
-    from backend.database import record_audit_log, utc_now_iso
-
     if current_user.role not in ("Regional Coordinator", "Admin"):
         raise HTTPException(status_code=403, detail="Only Regional Coordinator or Admin can perform dual-tier sign-off.")
     with get_db() as conn:
@@ -109,8 +114,6 @@ def get_transfer_challan(
     _: UserResponse = Depends(get_current_user),
 ):
     """Feature 19: Generate structured Digital Transfer Challan for download."""
-    from fastapi import HTTPException
-
     with get_db() as conn:
         row = conn.execute(
             """

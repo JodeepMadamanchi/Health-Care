@@ -65,7 +65,10 @@ Heath-Care/
 
 ---
 
-## 4. One-Command Quickstart & Demo Credentials
+## 4. Live Deployment & One-Command Quickstart
+- **Live Deployment**: https://medpulse-ai-psg4.onrender.com/
+- **API Docs**: https://medpulse-ai-psg4.onrender.com/docs
+
 ```powershell
 pip install -r requirements.txt
 uvicorn backend.main:app --reload

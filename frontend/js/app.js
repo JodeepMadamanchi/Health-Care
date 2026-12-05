@@ -70,10 +70,22 @@ function severityPill(sev) {
   return `<span class="pill pill-healthy">${esc(sev.replace(/_/g, " "))}</span>`;
 }
 
+function debounce(fn, delayMs = 150) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delayMs);
+  };
+}
+
+let lastFocusedElement = null;
+
 function switchView(viewName) {
   state.activeView = viewName;
   document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.view === viewName);
+    const isActive = btn.dataset.view === viewName;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-selected", String(isActive));
   });
   document.querySelectorAll(".view-section").forEach((sec) => {
     sec.classList.toggle("hidden", sec.id !== `view-${viewName}`);
@@ -119,8 +131,16 @@ function renderUserChrome() {
 
 async function refreshDashboard() {
   const qs = state.selectedFacilityId ? `?facility_id=${state.selectedFacilityId}` : "";
-  state.dashboard = await apiRequest(`/api/dashboard${qs}`);
-  renderDashboard();
+  try {
+    state.dashboard = await apiRequest(`/api/dashboard${qs}`);
+    renderDashboard();
+  } catch (err) {
+    showToast(`Failed to load live dashboard: ${err.message}`, true);
+    const kpiStrip = document.getElementById("kpi-strip");
+    if (kpiStrip && !state.dashboard) {
+      kpiStrip.innerHTML = `<div class="alert-error" role="alert">Unable to fetch live supply telemetry (${esc(err.message)}). Click "Refresh Live Data" to retry.</div>`;
+    }
+  }
 }
 
 function renderDashboard() {
@@ -174,7 +194,7 @@ function renderDashboard() {
     .map((f) => {
       const isSelected = String(f.id) === String(state.selectedFacilityId);
       return `
-        <div class="facility-card ${isSelected ? "selected" : ""}" data-facility-card="${f.id}">
+        <div class="facility-card ${isSelected ? "selected" : ""}" data-facility-card="${f.id}" role="button" tabindex="0" aria-pressed="${isSelected}">
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <span class="pill pill-neutral">${esc(f.code)}</span>
             ${f.critical_count > 0 ? `<span class="pill pill-critical">${f.critical_count} Critical</span>` : `<span class="pill pill-healthy">Stable</span>`}
@@ -664,13 +684,20 @@ function renderAiCardHtml(ins, compact = false) {
 }
 
 function openModal(title, bodyHtml) {
+  lastFocusedElement = document.activeElement;
   document.getElementById("modal-title").textContent = title;
   document.getElementById("modal-body").innerHTML = bodyHtml;
-  document.getElementById("modal-overlay").classList.remove("hidden");
+  const overlay = document.getElementById("modal-overlay");
+  overlay.classList.remove("hidden");
+  const focusable = overlay.querySelector("input, select, textarea, button");
+  if (focusable) focusable.focus();
 }
 
 function closeModal() {
   document.getElementById("modal-overlay").classList.add("hidden");
+  if (lastFocusedElement && typeof lastFocusedElement.focus === "function") {
+    lastFocusedElement.focus();
+  }
 }
 
 function openReceiveBatchModal() {
@@ -1154,9 +1181,43 @@ function wireAppEvents() {
     await refreshDashboard();
   });
 
-  document.getElementById("stockout-search").addEventListener("input", (e) => {
-    state.stockoutSearch = e.target.value;
-    renderStockoutsTable();
+  document.getElementById("stockout-search").addEventListener(
+    "input",
+    debounce((e) => {
+      state.stockoutSearch = e.target.value;
+      renderStockoutsTable();
+    }, 150)
+  );
+
+  document.addEventListener("keydown", (e) => {
+    const overlay = document.getElementById("modal-overlay");
+    if (!overlay.classList.contains("hidden")) {
+      if (e.key === "Escape") {
+        closeModal();
+        return;
+      }
+      if (e.key === "Tab") {
+        const focusables = Array.from(
+          overlay.querySelectorAll("button, input, select, textarea, [href], [tabindex]:not([tabindex='-1'])")
+        ).filter((el) => !el.disabled && el.offsetParent !== null);
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
+
+    if ((e.key === "Enter" || e.key === " ") && e.target.closest("[data-facility-card]")) {
+      e.preventDefault();
+      e.target.closest("[data-facility-card]").click();
+    }
   });
 
   document.getElementById("stockout-severity-filter").addEventListener("change", (e) => {

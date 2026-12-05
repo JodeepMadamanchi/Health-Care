@@ -1,5 +1,7 @@
 """SQLite connection management, schema initialization, and audit helpers."""
 
+from __future__ import annotations
+
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
@@ -197,6 +199,30 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_batches_fac_med_exp
     ON batches(facility_id, medicine_id, expiry_date);
+CREATE INDEX IF NOT EXISTS idx_batches_facility_id
+    ON batches(facility_id);
+CREATE INDEX IF NOT EXISTS idx_batches_medicine_id
+    ON batches(medicine_id);
+CREATE INDEX IF NOT EXISTS idx_batches_batch_code
+    ON batches(batch_code);
+CREATE INDEX IF NOT EXISTS idx_batches_expiry_date
+    ON batches(expiry_date);
+CREATE INDEX IF NOT EXISTS idx_users_facility_id
+    ON users(facility_id);
+CREATE INDEX IF NOT EXISTS idx_fc_fac_med
+    ON facility_consumption(facility_id, medicine_id);
+CREATE INDEX IF NOT EXISTS idx_transfers_medicine_id
+    ON transfers(medicine_id);
+CREATE INDEX IF NOT EXISTS idx_transfers_src_fac
+    ON transfers(source_facility_id);
+CREATE INDEX IF NOT EXISTS idx_transfers_tgt_fac
+    ON transfers(target_facility_id);
+CREATE INDEX IF NOT EXISTS idx_transfers_status
+    ON transfers(status);
+CREATE INDEX IF NOT EXISTS idx_po_fac_med_status
+    ON procurement_orders(facility_id, medicine_id, status);
+CREATE INDEX IF NOT EXISTS idx_adm_fac_med
+    ON scheduled_admissions(facility_id, medicine_id);
 CREATE INDEX IF NOT EXISTS idx_transfers_approved_at
     ON transfers(approved_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_created_at
@@ -218,7 +244,8 @@ def create_connection(db_path: str | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     if target != ":memory:":
-        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
     return conn
 
 
