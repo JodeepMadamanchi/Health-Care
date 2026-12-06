@@ -83,15 +83,14 @@
           <button type="submit" class="btn btn-primary btn-full">Sign In to MedPulse AI</button>
         </form>
 
-        <!-- Sign Up Form -->
         <form id="signup-form" class="auth-form hidden">
           <div class="field">
             <label for="signup-name">Full Name</label>
-            <input id="signup-name" type="text" required minlength="2" placeholder="e.g., Dr. Priya Sharma" />
+            <input id="signup-name" type="text" required aria-required="true" minlength="2" placeholder="e.g., Dr. Priya Sharma" />
           </div>
           <div class="field">
             <label for="signup-email">Work Email</label>
-            <input id="signup-email" type="email" required placeholder="priya.sharma@hospital.in" />
+            <input id="signup-email" type="email" required aria-required="true" placeholder="priya.sharma@hospital.in" />
           </div>
           <div class="field-row">
             <div class="field">
@@ -110,7 +109,8 @@
           </div>
           <div class="field">
             <label for="signup-password">Password (min 6 chars)</label>
-            <input id="signup-password" type="password" required minlength="6" placeholder="Create password" />
+            <input id="signup-password" type="password" required aria-required="true" minlength="6" aria-describedby="signup-pwd-hint" placeholder="Create password" />
+            <span id="signup-pwd-hint" class="sr-only">Minimum 6 characters required</span>
           </div>
           <button type="submit" class="btn btn-primary btn-full">Create Account &amp; Enter</button>
         </form>
@@ -182,7 +182,7 @@
     <div class="main-workspace">
       <header class="topbar">
         <div>
-          <h2 id="view-title">Network Command Center</h2>
+          <h1 id="view-title">Network Command Center</h1>
           <p id="view-subtitle" class="topbar-sub">Live SQLite-backed Bengaluru last-mile inventory telemetry</p>
         </div>
         <div class="topbar-controls">
@@ -203,7 +203,7 @@
 
           <div class="section-block">
             <div class="section-header">
-              <h3>Bengaluru Hospital Network Status</h3>
+              <h2>Bengaluru Hospital Network Status</h2>
               <span class="muted-note">Click any facility card to filter the intelligence views</span>
             </div>
             <div id="facility-cards" class="facility-grid"></div>
@@ -212,14 +212,14 @@
           <div class="two-col-grid">
             <div class="panel">
               <div class="panel-header">
-                <h3>Stock Runway vs Critical Threshold</h3>
+                <h2>Stock Runway vs Critical Threshold</h2>
                 <span class="pill pill-neutral">Live SQLite Telemetry</span>
               </div>
               <div id="runway-chart" class="chart-container"></div>
             </div>
             <div class="panel">
               <div class="panel-header">
-                <h3>Top Priority AI Causal Decisions</h3>
+                <h2>Top Priority AI Causal Decisions</h2>
                 <button class="btn btn-link btn-sm" data-goto="ai" type="button">View All Insights →</button>
               </div>
               <div id="overview-ai-feed" class="ai-compact-list"></div>
@@ -232,8 +232,8 @@
           <div class="panel">
             <div class="panel-header wrap">
               <div>
-                <h3>Predictive Stockout Intelligence</h3>
-                <p class="muted-note">Days to Stockout = Usable Batch Stock ÷ Daily Consumption Rate</p>
+                <h2>Predictive Stockout Intelligence</h2>
+                <p id="stockout-formula-hint" class="muted-note">Days to Stockout = Usable Batch Stock ÷ Daily Consumption Rate</p>
               </div>
               <div class="filter-bar">
                 <label for="stockout-search" class="sr-only">Search medicine or hospital</label>
@@ -281,7 +281,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>Batch-Level FEFO Expiry Intelligence</h3>
+                <h2>Batch-Level FEFO Expiry Intelligence</h2>
                 <p class="muted-note">Sequential First-Expired-First-Out simulation calculating unconsumed units before batch expiration</p>
               </div>
             </div>
@@ -313,7 +313,7 @@
           <div class="panel">
             <div class="panel-header wrap">
               <div>
-                <h3>Smart Resource Redistribution Recommendations</h3>
+                <h2>Smart Resource Redistribution Recommendations</h2>
                 <p class="muted-note">Matches near-expiry FEFO batches &amp; excess surplus to deficit hospitals. Approving executes an atomic SQLite transaction.</p>
               </div>
               <button id="open-custom-transfer-btn" class="btn btn-outline btn-sm" type="button">+ Manual Transfer</button>
@@ -323,7 +323,7 @@
 
           <div class="panel">
             <div class="panel-header">
-              <h3>Dispatched Inter-Facility Transfers (SQLite Ledger)</h3>
+              <h2>Dispatched Inter-Facility Transfers (SQLite Ledger)</h2>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -348,7 +348,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>Bengaluru Courier &amp; Cold-Chain Corridor Matrix</h3>
+                <h2>Bengaluru Courier &amp; Cold-Chain Corridor Matrix</h2>
                 <p class="muted-note">Enforces Shelf-Life vs. Transit Time and 2°C–8°C Insulated Holdover Guardrails</p>
               </div>
             </div>
@@ -376,7 +376,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>Safe Medicine Swap — Therapeutic Substitution Engine</h3>
+                <h2>Safe Medicine Swap — Therapeutic Substitution Engine</h2>
                 <p class="muted-note">Triggered automatically when a hospital faces critical stockout (&lt; 5 days) and no valid transfer exists (e.g., INN / 2×250 mg = 1×500 mg dose splits).</p>
               </div>
             </div>
@@ -385,7 +385,7 @@
 
           <div class="panel">
             <div class="panel-header">
-              <h3>Approved Therapeutic Substitutions (Pharmacist Sign-Off Ledger)</h3>
+              <h2>Approved Therapeutic Substitutions (Pharmacist Sign-Off Ledger)</h2>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -412,7 +412,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>Broken-Fridge &amp; Heatwave Spoilage Early Warning</h3>
+                <h2>Broken-Fridge &amp; Heatwave Spoilage Early Warning</h2>
                 <p class="muted-note">Monitors 2°C–8°C cold-storage reliability and ambient heatwave exposure across Bengaluru hospitals</p>
               </div>
             </div>
@@ -422,7 +422,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>One-Van Multi-Stop Delivery (Milk-Run Optimizer)</h3>
+                <h2>One-Van Multi-Stop Delivery (Milk-Run Optimizer)</h2>
                 <p class="muted-note">Bundles multiple outbound transfers from a single donor into one multi-stop courier tour</p>
               </div>
             </div>
@@ -433,7 +433,7 @@
             <div class="panel">
               <div class="panel-header">
                 <div>
-                  <h3>Disease Outbreak &amp; Seasonal Surge Forecaster</h3>
+                  <h2>Disease Outbreak &amp; Seasonal Surge Forecaster</h2>
                   <p class="muted-note">Toggle active surges to dynamically scale daily burn rates &amp; stockout countdowns</p>
                 </div>
               </div>
@@ -443,7 +443,7 @@
             <div class="panel">
               <div class="panel-header wrap">
                 <div>
-                  <h3>Upcoming Surgery &amp; Ward Admission Planner</h3>
+                  <h2>Upcoming Surgery &amp; Ward Admission Planner</h2>
                   <p class="muted-note">Scheduled clinical events factored into short-term demand</p>
                 </div>
                 <button id="open-admission-btn" class="btn btn-outline btn-sm" type="button">+ Schedule Event</button>
@@ -472,7 +472,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>Counterfactual &ldquo;What-If&rdquo; Crisis Sandbox</h3>
+                <h2>Counterfactual &ldquo;What-If&rdquo; Crisis Sandbox</h2>
                 <p class="muted-note">Live comparison of network outcomes With MedPulse AI vs. Without MedPulse AI (Baseline Do-Nothing)</p>
               </div>
             </div>
@@ -482,14 +482,14 @@
           <div class="two-col-grid">
             <div class="panel">
               <div class="panel-header">
-                <h3>Diversion &amp; Burn-Rate Anomaly Detection</h3>
+                <h2>Diversion &amp; Burn-Rate Anomaly Detection</h2>
               </div>
               <div id="anomalies-list" class="ai-compact-list"></div>
             </div>
 
             <div class="panel">
               <div class="panel-header">
-                <h3>Supplier Delay Shift (Lead-Time Stress Test)</h3>
+                <h2>Supplier Delay Shift (Lead-Time Stress Test)</h2>
               </div>
               <div id="supplier-delay-box" class="prefs-form"></div>
             </div>
@@ -501,7 +501,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>Intelligent Procurement Planning (Transfer-Aware ROP)</h3>
+                <h2>Intelligent Procurement Planning (Transfer-Aware ROP)</h2>
                 <p class="muted-note">ROP = (Daily Rate × Lead Time) + Safety Stock. Accounts for net incoming/outgoing transfers to prevent over-ordering.</p>
               </div>
             </div>
@@ -529,7 +529,7 @@
 
           <div class="panel">
             <div class="panel-header">
-              <h3>Purchase Orders (SQLite Ledger)</h3>
+              <h2>Purchase Orders (SQLite Ledger)</h2>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -557,7 +557,7 @@
           <div class="panel">
             <div class="panel-header">
               <div>
-                <h3>AI Decision Intelligence — Plain-English Causal Explainer</h3>
+                <h2>AI Decision Intelligence — Plain-English Causal Explainer</h2>
                 <p class="muted-note">Live causal synthesis of WHY shortages/expiries occur, WHICH facilities &amp; staff are involved, and HOW each action reduces risk.</p>
               </div>
             </div>
@@ -570,23 +570,26 @@
           <div class="two-col-grid">
             <div class="panel">
               <div class="panel-header">
-                <h3>User Alert Threshold Preferences</h3>
+                <h2>User Alert Threshold Preferences</h2>
                 <span class="pill pill-info">Saved in SQLite</span>
               </div>
               <form id="preferences-form" class="prefs-form">
                 <div class="field">
                   <label for="pref-critical-days">Critical Stockout Threshold (Days)</label>
-                  <input id="pref-critical-days" type="number" min="1" max="30" required />
+                  <input id="pref-critical-days" type="number" min="1" max="30" required aria-required="true" aria-describedby="pref-crit-hint" />
+                  <span id="pref-crit-hint" class="sr-only">Enter days between 1 and 30</span>
                 </div>
                 <div class="field">
                   <label for="pref-warning-days">Warning Stockout Threshold (Days)</label>
-                  <input id="pref-warning-days" type="number" min="2" max="60" required />
+                  <input id="pref-warning-days" type="number" min="2" max="60" required aria-required="true" aria-describedby="pref-warn-hint" />
+                  <span id="pref-warn-hint" class="sr-only">Enter days between 2 and 60</span>
                 </div>
                 <div class="field">
                   <label for="pref-expiry-window">FEFO Expiry Alert Window (Days)</label>
-                  <input id="pref-expiry-window" type="number" min="5" max="180" required />
+                  <input id="pref-expiry-window" type="number" min="5" max="180" required aria-required="true" aria-describedby="pref-exp-hint" />
+                  <span id="pref-exp-hint" class="sr-only">Enter days between 5 and 180</span>
                 </div>
-                <label class="checkbox-row">
+                <label for="pref-compact-view" class="checkbox-row">
                   <input id="pref-compact-view" type="checkbox" />
                   <span>Compact table density</span>
                 </label>
@@ -596,7 +599,7 @@
 
             <div class="panel">
               <div class="panel-header">
-                <h3>Active Account Session</h3>
+                <h2>Active Account Session</h2>
               </div>
               <div id="account-details-box" class="account-details"></div>
             </div>
@@ -604,7 +607,7 @@
 
           <div class="panel">
             <div class="panel-header">
-              <h3>Immutable Supply Chain Audit Trail</h3>
+              <h2>Immutable Supply Chain Audit Trail</h2>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -634,8 +637,8 @@
   <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="modal-title">Modal</h3>
-        <button id="modal-close-btn" class="btn btn-ghost btn-sm" type="button" aria-label="Close dialog">✕</button>
+        <h2 id="modal-title">Modal</h2>
+        <button id="modal-close-btn" class="btn btn-ghost btn-sm" type="button" aria-label="Close dialog"><span aria-hidden="true">✕</span></button>
       </div>
       <div id="modal-body"></div>
     </div>

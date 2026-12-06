@@ -1,4 +1,6 @@
-"""Automated checks for WCAG accessibility, security headers, error handling, pagination, and DB indexes."""
+"""Automated WCAG 2.1 AA accessibility, security, caching, pagination, and DB index tests."""
+
+from __future__ import annotations
 
 from pathlib import Path
 
@@ -10,6 +12,8 @@ def test_wcag_accessibility_structure_in_frontend():
     root = Path(__file__).resolve().parent.parent
     html = (root / "frontend" / "index.html").read_text(encoding="utf-8")
     css = (root / "frontend" / "css" / "styles.css").read_text(encoding="utf-8")
+    a11y_js = (root / "frontend" / "js" / "a11y.js").read_text(encoding="utf-8")
+    render_js = (root / "frontend" / "js" / "render.js").read_text(encoding="utf-8")
     app_js = (root / "frontend" / "js" / "app.js").read_text(encoding="utf-8")
 
     assert '<html lang="en">' in html
@@ -20,6 +24,7 @@ def test_wcag_accessibility_structure_in_frontend():
     assert 'role="tab"' in html
     assert 'aria-live="polite" role="status"' in html
     assert '<footer class="app-footer">' in html
+    assert '<h1 id="view-title">' in html
 
     # Every table must have a caption and <th scope="col"> with zero bare <th>
     assert html.count("<table") == html.count("<caption")
@@ -29,10 +34,11 @@ def test_wcag_accessibility_structure_in_frontend():
     assert ":focus-visible" in css
     assert "@media (prefers-reduced-motion: reduce)" in css
 
-    # Modal focus trap, Escape close, keyboard facility-card activation, and resilient fetch error state
-    assert 'e.key === "Tab"' in app_js
-    assert 'e.key === "Escape"' in app_js
-    assert "lastFocusedElement" in app_js
+    assert 'e.key === "Tab"' in a11y_js
+    assert 'e.key === "Escape"' in a11y_js
+    assert "lastFocusedElement" in a11y_js
+    assert "DocumentFragment" in a11y_js or "createDocumentFragment" in a11y_js
+    assert "renderHtmlFragment" in render_js
     assert "Unable to fetch live supply telemetry" in app_js
 
 
@@ -58,7 +64,6 @@ def test_health_endpoints_and_security_headers(client):
 
 
 def test_structured_json_error_responses(client, demo_headers):
-    # 422 validation error -> structured error_code
     bad_val = client.post(
         "/api/inventory/consume",
         headers=demo_headers,
@@ -68,7 +73,6 @@ def test_structured_json_error_responses(client, demo_headers):
     assert bad_val.json()["error_code"] == "VALIDATION_ERROR"
     assert isinstance(bad_val.json()["detail"], list)
 
-    # 404 HTTPException -> structured error_code
     not_found = client.get("/api/transfers/999999/challan", headers=demo_headers)
     assert not_found.status_code == 404
     assert not_found.json()["error_code"] == "HTTP_404"

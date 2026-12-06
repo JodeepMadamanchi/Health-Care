@@ -5,7 +5,7 @@
   --surface-hover: #1d2a42;
   --border: #26344d;
   --text: #f1f5f9;
-  --text-muted: #94a3b8;
+  --text-muted: #b0c0d4;
   --primary: #0ea5e9;
   --primary-hover: #0284c7;
   --accent: #14b8a6;
@@ -131,6 +131,7 @@ input, select, textarea {
   font-family: inherit;
   width: 100%;
 }
+input::placeholder, textarea::placeholder { color: #9fb0c7; opacity: 1; }
 input:focus, select:focus { outline: none; border-color: var(--primary); }
 .select-control { width: auto; min-width: 180px; }
 .input-sm { width: 220px; padding: 6px 10px; font-size: 0.85rem; }
@@ -339,7 +340,9 @@ input:focus, select:focus { outline: none; border-color: var(--primary); }
   padding: 18px 28px; border-bottom: 1px solid var(--border); background: rgba(17, 24, 39, 0.7);
   backdrop-filter: blur(8px); position: sticky; top: 0; z-index: 10;
 }
-.topbar h2 { margin: 0; font-size: 1.25rem; }
+.topbar h1, .topbar h2 { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.panel-header h2, .panel-header h3 { margin: 0; font-size: 1rem; font-weight: 700; }
+.section-header h2, .section-header h3 { margin: 0; font-size: 1rem; font-weight: 700; }
 .topbar-sub { margin: 2px 0 0; font-size: 0.82rem; color: var(--text-muted); }
 .topbar-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Query
 
 from backend.database import get_db
 from backend.schemas import CreateProcurementOrderRequest, UserResponse
 from backend.services.auth_service import get_current_user
-from backend.services.redistribution import (
+from backend.services.inventory_ops import (
     create_procurement_order,
     receive_procurement_order,
 )
@@ -20,7 +22,7 @@ def list_procurement_orders(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     _: UserResponse = Depends(get_current_user),
-):
+) -> dict[str, list[dict[str, Any]]]:
     """List persisted purchase orders with approving user attribution."""
     with get_db() as conn:
         rows = conn.execute(
@@ -44,7 +46,7 @@ def list_procurement_orders(
 def place_procurement_order(
     payload: CreateProcurementOrderRequest,
     current_user: UserResponse = Depends(get_current_user),
-):
+) -> dict[str, Any]:
     """Approve and persist a procurement purchase order in SQLite."""
     return create_procurement_order(payload, current_user)
 
@@ -53,7 +55,7 @@ def place_procurement_order(
 def mark_procurement_received(
     order_id: int,
     current_user: UserResponse = Depends(get_current_user),
-):
+) -> dict[str, Any]:
     """Receive an ordered PO into SQLite batch inventory."""
     return receive_procurement_order(order_id, current_user)
 
@@ -63,7 +65,7 @@ def list_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     _: UserResponse = Depends(get_current_user),
-):
+) -> dict[str, list[dict[str, Any]]]:
     """Return immutable SQLite audit log entries."""
     with get_db() as conn:
         rows = conn.execute(

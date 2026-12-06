@@ -1,691 +1,220 @@
-"""Feature 3 & Feature 4 transactional execution: transfers, procurement, stock updates."""
+"""Features 3, 7, 16, 17, and 19: Smart redistribution matching and atomic dispatch."""
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+import math
+import sqlite3
+from datetime import date
 from typing import Any
+
 from fastapi import HTTPException, status
 
-from backend.database import get_db, record_audit_log, utc_now_iso
-from backend.schemas import (
-    AddBatchRequest,
-    ApproveSubstitutionRequest,
-    ApproveTransferRequest,
-    ConsumeStockRequest,
-    ConsumptionRateUpdateRequest,
-    CreateProcurementOrderRequest,
-    UserResponse,
-    ValidateTransferRequest,
+from backend.config import (
+    DEFAULT_USER_PREFERENCES,
+    DONOR_SAFETY_MIN_DAYS,
+    MIN_VIABLE_EXPIRY_DAYS,
+    SURPLUS_FLOOR_DAYS,
 )
-from backend.services.intelligence import (
-    compute_procurement_plan,
+from backend.database import get_db, record_audit_log, utc_now_iso
+from backend.schemas import ApproveTransferRequest, UserPreferences, UserResponse
+from backend.services.fefo_coldchain import (
     compute_stockout_and_expiry,
     evaluate_transfer_guardrails,
+    load_routes_map,
+    resolve_effective_route,
+    ven_rank,
+)
+from backend.services.swap_milkrun import (
+    approve_substitution,
+    compute_milk_run_bundles,
+    validate_transfer_preflight,
 )
 
-
-def validate_transfer_preflight(payload: ValidateTransferRequest) -> dict[str, Any]:
-    """Run Features 6, 7, and 10 guardrails before dispatch without mutating SQLite."""
-    if payload.source_facility_id == payload.target_facility_id:
-        return {
-            "found": False,
-            "can_dispatch": False,
-            "block_reasons": ["Source and target facilities must be different."],
-        }
-    with get_db() as conn:
-        return evaluate_transfer_guardrails(
-            conn,
-            source_facility_id=payload.source_facility_id,
-            target_facility_id=payload.target_facility_id,
-            medicine_id=payload.medicine_id,
-            source_batch_id=payload.source_batch_id,
-            quantity=payload.quantity,
-        )
+__all__ = [
+    "approve_and_dispatch_transfer",
+    "approve_substitution",
+    "compute_milk_run_bundles",
+    "compute_transfer_recommendations",
+    "validate_transfer_preflight",
+]
 
 
-def approve_and_dispatch_transfer(
-    payload: ApproveTransferRequest,
-    current_user: UserResponse,
+def _collect_donor_pool(
+    rows: list[dict[str, Any]], batches_map: dict[tuple[int, int], list[dict[str, Any]]],
+    med_id: int, warning_days: int,
+) -> tuple[list[dict[str, Any]], dict[int, float], dict[int, float], dict[int, float]]:
+    """Collect eligible donor batches respecting the 14-day Donor Safety Shield."""
+    cands, buf, stock, rates = [], {}, {}, {}
+    for r in rows:
+        fid, rate = int(r["facility_id"]), float(r["daily_consumption_rate"])
+        if r["days_to_stockout"] is not None and r["days_to_stockout"] < warning_days:
+            continue
+        f_batches = batches_map.get((fid, med_id), [])
+        floor = DONOR_SAFETY_MIN_DAYS if any(b["at_risk_expiry_units"] > 0 for b in f_batches) else SURPLUS_FLOOR_DAYS
+        avail = min(max(0.0, round(r["current_stock"] - rate * DONOR_SAFETY_MIN_DAYS, 2)), max(0.0, round(r["current_stock"] - rate * floor, 2)))
+        if avail < 1.0:
+            continue
+        buf[fid], stock[fid], rates[fid] = avail, float(r["current_stock"]), rate
+        for b in f_batches:
+            if b["days_until_expiry"] >= MIN_VIABLE_EXPIRY_DAYS:
+                cands.append({
+                    "priority": 0 if b["at_risk_expiry_units"] > 0 else 1, "facility_id": fid,
+                    "facility_code": r["facility_code"], "facility_name": r["facility_name"],
+                    "staff_name": r["staff_name"], "batch_id": b["batch_id"], "batch_code": b["batch_code"],
+                    "batch_qty": b["quantity"], "expiry_date": b["expiry_date"],
+                    "days_until_expiry": b["days_until_expiry"], "at_risk_units": b["at_risk_expiry_units"],
+                })
+    cands.sort(key=lambda c: (c["priority"], -c["at_risk_units"], c["days_until_expiry"]))
+    return cands, buf, stock, rates
+
+
+def _compute_send_quantity(
+    cand: dict[str, Any], need: float, avail_donor: float, max_usable: float
+) -> float:
+    """Calculate whole units to transfer without exceeding donor buffer or shelf-life."""
+    cap = max_usable if cand["priority"] == 0 else need
+    desired = min(need, avail_donor, cand["batch_qty"], max(1.0, cap))
+    if cand["at_risk_units"] > 0:
+        desired = min(max(cand["at_risk_units"], min(need, cap)), avail_donor, cand["batch_qty"], max_usable)
+        if desired > need + 3:
+            desired = min(need, avail_donor, cand["batch_qty"], max_usable)
+    qty = float(int(round(desired)))
+    return float(int(math.floor(min(qty, cand["batch_qty"], avail_donor, max_usable))))
+
+
+def _build_rec_dict(
+    rec_id: int, med_id: int, cand: dict[str, Any], target: dict[str, Any], route: dict[str, Any],
+    qty: float, donor_before: float, donor_rate: float, proj_stock: float,
 ) -> dict[str, Any]:
-    """Atomically move batch stock from source to target facility and write audit logs."""
-    if payload.source_facility_id == payload.target_facility_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Source and target facilities must be different.",
-        )
+    """Assemble a transfer recommendation payload with full guardrail metrics."""
+    eff_days = max(0.0, cand["days_until_expiry"] - route["transit_days"])
+    usable = round(min(qty, eff_days * target["daily_consumption_rate"]), 2)
+    donor_after = round(donor_before - qty, 2)
+    before_d = round(proj_stock / target["daily_consumption_rate"], 2)
+    after_d = round((proj_stock + qty) / target["daily_consumption_rate"], 2)
+    exp_saved = round(min(qty, cand["at_risk_units"]), 2)
+    tag = "FEFO Expiry Salvage" if exp_saved > 0 else "Surplus Rebalancing"
+    rationale = f"{tag} [{target['ven_class']}-{target['ven_label']}]: Move {int(qty)} {target['unit']} of {target['medicine_name']} (batch {cand['batch_code']}, exp {cand['expiry_date']}) from {cand['facility_name']} to {target['facility_name']} ({route['transit_hours']:g}h transit), lifting runway from {before_d}d to {after_d}d" + (f" and preventing {int(exp_saved)} at-risk expiry units." if exp_saved > 0 else ".")
+    return {
+        "recommendation_id": f"REC-{rec_id:03d}", "priority_type": "FEFO_SALVAGE" if exp_saved > 0 else "SURPLUS_REBALANCE",
+        "medicine_id": med_id, "medicine_code": target["medicine_code"], "medicine_name": target["medicine_name"],
+        "ven_class": target["ven_class"], "ven_label": target["ven_label"], "requires_cold_chain": target["requires_cold_chain"],
+        "storage_temp_range": target["storage_temp_range"], "unit": target["unit"], "unit_cost_inr": float(target["unit_cost_inr"]),
+        "source_facility_id": cand["facility_id"], "source_facility_code": cand["facility_code"], "source_facility_name": cand["facility_name"],
+        "source_staff_name": cand["staff_name"], "source_batch_id": cand["batch_id"], "source_batch_code": cand["batch_code"],
+        "batch_expiry_date": cand["expiry_date"], "days_until_expiry": cand["days_until_expiry"], "target_facility_id": target["facility_id"],
+        "target_facility_code": target["facility_code"], "target_facility_name": target["facility_name"], "target_staff_name": target["staff_name"],
+        "recommended_quantity": qty, "usable_units": usable, "viability_status": "VIABLE" if usable >= qty else "WARNING",
+        "transit_hours": route["transit_hours"], "transit_days": route["transit_days"], "rerouted": route["rerouted"],
+        "route_path": " -> ".join(route["path_codes"]), "disruption_reason": route["disruption_reason"],
+        "insulated_box_holdover_hours": route["insulated_box_holdover_hours"], "cold_chain_status": "VERIFIED" if target["requires_cold_chain"] else "NOT_REQUIRED",
+        "donor_stock_before": round(donor_before, 2), "donor_stock_after": donor_after,
+        "donor_days_before": round(donor_before / donor_rate, 2) if donor_rate > 0 else None,
+        "donor_days_after": round(donor_after / donor_rate, 2) if donor_rate > 0 else None,
+        "donor_min_buffer_days": DONOR_SAFETY_MIN_DAYS, "donor_min_buffer_units": round(donor_rate * DONOR_SAFETY_MIN_DAYS, 2),
+        "target_current_stock": round(proj_stock, 2), "target_days_before": before_d, "target_days_after": after_d,
+        "days_gained_target": round(after_d - before_d, 2), "expiry_units_saved": exp_saved,
+        "waste_value_saved_inr": round(exp_saved * float(target["unit_cost_inr"]), 2), "rationale": rationale,
+    }
 
+
+def _match_medicine_transfers(
+    med_id: int, rows: list[dict[str, Any]], batches_map: dict[tuple[int, int], list[dict[str, Any]]],
+    routes_map: dict[tuple[int, int], dict[str, Any]], fac_map: dict[int, dict[str, Any]], warning_days: int, start_id: int,
+) -> list[dict[str, Any]]:
+    """Match all eligible donor batches to deficit facilities for a single medicine."""
+    deficits = sorted([dict(r) for r in rows if r["days_to_stockout"] is not None and r["days_to_stockout"] < warning_days and r["daily_consumption_rate"] > 0], key=lambda x: x["days_to_stockout"])
+    if not deficits:
+        return []
+    target_days = max(warning_days + 8, 22)
+    rem_need = {d["facility_id"]: max(0.0, round(target_days * d["daily_consumption_rate"] - d["current_stock"], 2)) for d in deficits}
+    proj = {d["facility_id"]: d["current_stock"] for d in deficits}
+    cands, d_buf, d_stock, d_rates = _collect_donor_pool(rows, batches_map, med_id, warning_days)
+    out: list[dict[str, Any]] = []
+    for cand in cands:
+        sfid = cand["facility_id"]
+        for tgt in deficits:
+            tfid = tgt["facility_id"]
+            if d_buf.get(sfid, 0.0) < 1.0 or cand["batch_qty"] < 1.0 or rem_need[tfid] < 1.0:
+                continue
+            route = resolve_effective_route(routes_map, sfid, tfid, fac_map)
+            if not route["viable"] or (tgt["requires_cold_chain"] and (not route["cold_chain_capable"] or route["transit_hours"] > route["insulated_box_holdover_hours"])):
+                continue
+            max_use = round(max(0.0, cand["days_until_expiry"] - route["transit_days"]) * tgt["daily_consumption_rate"], 2)
+            qty = _compute_send_quantity(cand, rem_need[tfid], d_buf[sfid], max_use)
+            if qty < 1.0 or (d_rates[sfid] > 0 and d_stock[sfid] - qty < d_rates[sfid] * DONOR_SAFETY_MIN_DAYS - 1e-6):
+                continue
+            out.append(_build_rec_dict(start_id + len(out), med_id, cand, tgt, route, qty, d_stock[sfid], d_rates[sfid], proj[tfid]))
+            cand["batch_qty"], cand["at_risk_units"] = round(cand["batch_qty"] - qty, 2), max(0.0, round(cand["at_risk_units"] - qty, 2))
+            d_buf[sfid], d_stock[sfid] = round(d_buf[sfid] - qty, 2), round(d_stock[sfid] - qty, 2)
+            proj[tfid], rem_need[tfid] = round(proj[tfid] + qty, 2), max(0.0, round(rem_need[tfid] - qty, 2))
+    return out
+
+
+def compute_transfer_recommendations(
+    conn: sqlite3.Connection, prefs: UserPreferences | None = None, today: date | None = None
+) -> list[dict[str, Any]]:
+    """Match near-expiry and surplus batches to deficit hospitals enforcing all guardrails."""
+    prefs = prefs or UserPreferences(**DEFAULT_USER_PREFERENCES)
+    stockouts, expiry = compute_stockout_and_expiry(conn, prefs=prefs, today=today)
+    routes_map = load_routes_map(conn)
+    fac_map = {int(r["id"]): dict(r) for r in conn.execute("SELECT * FROM facilities ORDER BY code").fetchall()}
+    batches_map: dict[tuple[int, int], list[dict[str, Any]]] = {}
+    for b in sorted(expiry, key=lambda x: (x["days_until_expiry"], x["batch_id"])):
+        if b["days_until_expiry"] > 0 and b["quantity"] > 0:
+            batches_map.setdefault((b["facility_id"], b["medicine_id"]), []).append(dict(b))
+    by_med: dict[int, list[dict[str, Any]]] = {}
+    for r in stockouts:
+        by_med.setdefault(r["medicine_id"], []).append(r)
+    recs: list[dict[str, Any]] = []
+    for mid, rows in by_med.items():
+        recs.extend(_match_medicine_transfers(mid, rows, batches_map, routes_map, fac_map, prefs.warning_days, len(recs) + 1))
+    recs.sort(key=lambda r: (ven_rank(r["ven_class"]), 0 if r["expiry_units_saved"] > 0 else 1, r["target_days_before"], -r["expiry_units_saved"]))
+    return recs
+
+
+def _move_batch_stock(conn: sqlite3.Connection, src_batch: sqlite3.Row, src_name: str, tgt_fac_id: int, med_id: int, qty: float, now: str) -> None:
+    """Deduct from source batch and merge/insert matching FEFO batch at destination."""
+    conn.execute("UPDATE batches SET quantity = ? WHERE id = ?", (round(float(src_batch["quantity"]) - qty, 4), int(src_batch["id"])))
+    existing = conn.execute("SELECT id, quantity FROM batches WHERE facility_id = ? AND medicine_id = ? AND batch_code = ? AND expiry_date = ?", (tgt_fac_id, med_id, src_batch["batch_code"], src_batch["expiry_date"])).fetchone()
+    if existing:
+        conn.execute("UPDATE batches SET quantity = ? WHERE id = ?", (round(float(existing["quantity"]) + qty, 4), int(existing["id"])))
+    else:
+        conn.execute("INSERT INTO batches (batch_code, facility_id, medicine_id, quantity, expiry_date, received_at, source_info) VALUES (?, ?, ?, ?, ?, ?, ?)", (src_batch["batch_code"], tgt_fac_id, med_id, qty, src_batch["expiry_date"], now, f"Redistributed from {src_name}"))
+
+
+def _pair_snapshot(conn: sqlite3.Connection, src_id: int, tgt_id: int, med_id: int, prefs: UserPreferences) -> tuple[float, float]:
+    """Capture source at-risk expiry units and target days-to-stockout snapshot."""
+    so, ex = compute_stockout_and_expiry(conn, prefs=prefs)
+    risk = sum(b["at_risk_expiry_units"] for b in ex if b["facility_id"] == src_id and b["medicine_id"] == med_id)
+    tgt = next((s for s in so if s["facility_id"] == tgt_id and s["medicine_id"] == med_id), None)
+    return risk, (tgt["days_to_stockout"] or 0.0) if tgt else 0.0
+
+
+def approve_and_dispatch_transfer(payload: ApproveTransferRequest, current_user: UserResponse) -> dict[str, Any]:
+    """Atomically execute transfer, enforce guardrails, update SQLite, and log audit."""
+    if payload.source_facility_id == payload.target_facility_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Source and target facilities must be different.")
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        src_fac = conn.execute(
-            "SELECT * FROM facilities WHERE id = ?", (payload.source_facility_id,)
-        ).fetchone()
-        tgt_fac = conn.execute(
-            "SELECT * FROM facilities WHERE id = ?", (payload.target_facility_id,)
-        ).fetchone()
-        med = conn.execute(
-            "SELECT * FROM medicines WHERE id = ?", (payload.medicine_id,)
-        ).fetchone()
-        if not src_fac or not tgt_fac or not med:
-            raise HTTPException(status_code=404, detail="Facility or medicine not found.")
-
-        src_batch = conn.execute(
-            """
-            SELECT * FROM batches
-            WHERE id = ? AND facility_id = ? AND medicine_id = ?
-            """,
-            (payload.source_batch_id, payload.source_facility_id, payload.medicine_id),
-        ).fetchone()
-        if not src_batch:
-            raise HTTPException(
-                status_code=404,
-                detail="Source batch not found for the specified facility and medicine.",
-            )
-
-        available_qty = float(src_batch["quantity"])
-        if available_qty < payload.quantity:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Insufficient stock in batch {src_batch['batch_code']}: {available_qty:g} available, {payload.quantity:g} requested.",
-            )
-
-        guard = evaluate_transfer_guardrails(
-            conn,
-            source_facility_id=payload.source_facility_id,
-            target_facility_id=payload.target_facility_id,
-            medicine_id=payload.medicine_id,
-            source_batch_id=payload.source_batch_id,
-            quantity=payload.quantity,
-        )
+        src_fac = conn.execute("SELECT * FROM facilities WHERE id = ?", (payload.source_facility_id,)).fetchone()
+        tgt_fac = conn.execute("SELECT * FROM facilities WHERE id = ?", (payload.target_facility_id,)).fetchone()
+        med = conn.execute("SELECT * FROM medicines WHERE id = ?", (payload.medicine_id,)).fetchone()
+        src_batch = conn.execute("SELECT * FROM batches WHERE id = ? AND facility_id = ? AND medicine_id = ?", (payload.source_batch_id, payload.source_facility_id, payload.medicine_id)).fetchone()
+        if not src_fac or not tgt_fac or not med or not src_batch:
+            raise HTTPException(status_code=404, detail="Facility, medicine, or source batch not found.")
+        guard = evaluate_transfer_guardrails(conn, source_facility_id=payload.source_facility_id, target_facility_id=payload.target_facility_id, medicine_id=payload.medicine_id, source_batch_id=payload.source_batch_id, quantity=payload.quantity)
         if not guard["can_dispatch"]:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=" | ".join(guard["block_reasons"]),
-            )
-
-        # Capture before snapshot for audit & impact calculation
-        before_stockouts, before_expiry = compute_stockout_and_expiry(
-            conn, prefs=current_user.preferences
-        )
-        before_src_at_risk = sum(
-            b["at_risk_expiry_units"]
-            for b in before_expiry
-            if b["facility_id"] == payload.source_facility_id and b["medicine_id"] == payload.medicine_id
-        )
-        before_tgt_row = next(
-            (
-                s
-                for s in before_stockouts
-                if s["facility_id"] == payload.target_facility_id and s["medicine_id"] == payload.medicine_id
-            ),
-            None,
-        )
-        before_tgt_days = (before_tgt_row["days_to_stockout"] or 0.0) if before_tgt_row else 0.0
-        before_tgt_stock = before_tgt_row["current_stock"] if before_tgt_row else 0.0
-
-        # 1. Deduct from source batch
-        new_src_batch_qty = round(available_qty - payload.quantity, 4)
-        conn.execute(
-            "UPDATE batches SET quantity = ? WHERE id = ?",
-            (new_src_batch_qty, int(src_batch["id"])),
-        )
-
-        # 2. Credit target facility preserving batch_code & expiry_date for accurate FEFO
-        existing_tgt_batch = conn.execute(
-            """
-            SELECT id, quantity FROM batches
-            WHERE facility_id = ? AND medicine_id = ? AND batch_code = ? AND expiry_date = ?
-            """,
-            (
-                payload.target_facility_id,
-                payload.medicine_id,
-                src_batch["batch_code"],
-                src_batch["expiry_date"],
-            ),
-        ).fetchone()
-
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=" | ".join(guard["block_reasons"]))
+        b_risk, b_days = _pair_snapshot(conn, payload.source_facility_id, payload.target_facility_id, payload.medicine_id, current_user.preferences)
         now = utc_now_iso()
-        if existing_tgt_batch:
-            conn.execute(
-                "UPDATE batches SET quantity = ? WHERE id = ?",
-                (
-                    round(float(existing_tgt_batch["quantity"]) + payload.quantity, 4),
-                    int(existing_tgt_batch["id"]),
-                ),
-            )
-        else:
-            conn.execute(
-                """
-                INSERT INTO batches (
-                    batch_code, facility_id, medicine_id, quantity,
-                    expiry_date, received_at, source_info
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    src_batch["batch_code"],
-                    payload.target_facility_id,
-                    payload.medicine_id,
-                    payload.quantity,
-                    src_batch["expiry_date"],
-                    now,
-                    f"Redistributed from {src_fac['name']}",
-                ),
-            )
-
-        # Compute after impact
-        after_stockouts, after_expiry = compute_stockout_and_expiry(
-            conn, prefs=current_user.preferences
-        )
-        after_src_at_risk = sum(
-            b["at_risk_expiry_units"]
-            for b in after_expiry
-            if b["facility_id"] == payload.source_facility_id and b["medicine_id"] == payload.medicine_id
-        )
-        after_tgt_row = next(
-            (
-                s
-                for s in after_stockouts
-                if s["facility_id"] == payload.target_facility_id and s["medicine_id"] == payload.medicine_id
-            ),
-            None,
-        )
-        after_tgt_days = (after_tgt_row["days_to_stockout"] or 0.0) if after_tgt_row else 0.0
-        after_tgt_stock = after_tgt_row["current_stock"] if after_tgt_row else 0.0
-        days_gained = round(after_tgt_days - before_tgt_days, 2)
-        expiry_saved = round(max(0.0, before_src_at_risk - after_src_at_risk), 2)
-
-        # 3. Record transfer row
-        xfer_cur = conn.execute(
-            """
-            INSERT INTO transfers (
-                medicine_id, source_facility_id, target_facility_id, source_batch_id,
-                batch_code, quantity, expiry_date, status, rationale,
-                days_gained_target, expiry_units_saved,
-                transit_hours, usable_units, donor_days_before, donor_days_after, cold_chain_verified,
-                approved_by_user_id, approved_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'DISPATCHED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                payload.medicine_id,
-                payload.source_facility_id,
-                payload.target_facility_id,
-                int(src_batch["id"]),
-                src_batch["batch_code"],
-                payload.quantity,
-                src_batch["expiry_date"],
-                payload.rationale,
-                days_gained,
-                expiry_saved,
-                guard["transit_hours"],
-                guard["usable_units"],
-                guard["donor_days_before"] or 0.0,
-                guard["donor_days_after"] or 0.0,
-                1 if guard["cold_chain_ok"] else 0,
-                current_user.id,
-                now,
-            ),
-        )
-        transfer_id = int(xfer_cur.lastrowid)
-        challan_no = f"CHLN-{date.today().year}-{transfer_id:04d}"
+        _move_batch_stock(conn, src_batch, src_fac["name"], payload.target_facility_id, payload.medicine_id, payload.quantity, now)
+        a_risk, a_days = _pair_snapshot(conn, payload.source_facility_id, payload.target_facility_id, payload.medicine_id, current_user.preferences)
+        days_gained, exp_saved = round(a_days - b_days, 2), round(max(0.0, b_risk - a_risk), 2)
         coord_id = current_user.id if current_user.role in ("Regional Coordinator", "Admin") else None
-        coord_at = now if coord_id else None
-        conn.execute(
-            "UPDATE transfers SET challan_number = ?, coordinator_approved_by_id = ?, coordinator_approved_at = ? WHERE id = ?",
-            (challan_no, coord_id, coord_at, transfer_id),
-        )
-
-        # 4. Record audit log attributed to approving user
-        summary = (
-            f"Approved & dispatched {payload.quantity:g} {med['unit']} of {med['name']} "
-            f"(batch {src_batch['batch_code']}) from {src_fac['name']} to {tgt_fac['name']}"
-        )
-        record_audit_log(
-            conn,
-            event_type="TRANSFER_APPROVED",
-            entity_type="transfer",
-            entity_id=transfer_id,
-            user_id=current_user.id,
-            user_name=current_user.full_name,
-            user_role=current_user.role,
-            facility_id=payload.target_facility_id,
-            summary=summary,
-            details={
-                "medicine": med["name"],
-                "batch_code": src_batch["batch_code"],
-                "quantity": payload.quantity,
-                "source_facility": src_fac["name"],
-                "target_facility": tgt_fac["name"],
-                "target_stock_before": before_tgt_stock,
-                "target_stock_after": after_tgt_stock,
-                "target_days_before": before_tgt_days,
-                "target_days_after": after_tgt_days,
-                "expiry_units_saved": expiry_saved,
-                "usable_units": guard["usable_units"],
-                "viability_status": guard["viability_status"],
-                "donor_days_before": guard["donor_days_before"],
-                "donor_days_after": guard["donor_days_after"],
-                "cold_chain_status": guard["cold_chain_status"],
-            },
-        )
-
-        return {
-            "transfer_id": transfer_id,
-            "status": "DISPATCHED",
-            "medicine_name": med["name"],
-            "batch_code": src_batch["batch_code"],
-            "quantity": payload.quantity,
-            "usable_units": guard["usable_units"],
-            "viability_status": guard["viability_status"],
-            "viability_reason": guard["viability_reason"],
-            "donor_days_before": guard["donor_days_before"],
-            "donor_days_after": guard["donor_days_after"],
-            "cold_chain_status": guard["cold_chain_status"],
-            "source_facility_name": src_fac["name"],
-            "target_facility_name": tgt_fac["name"],
-            "target_days_before": before_tgt_days,
-            "target_days_after": after_tgt_days,
-            "days_gained_target": days_gained,
-            "expiry_units_saved": expiry_saved,
-            "approved_by": current_user.full_name,
-            "approved_at": now,
-        }
-
-
-def approve_substitution(
-    payload: ApproveSubstitutionRequest,
-    current_user: UserResponse,
-) -> dict[str, Any]:
-    """Feature 8: Approve a therapeutic substitute with pharmacist sign-off and FEFO allocation."""
-    with get_db() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        fac = conn.execute("SELECT * FROM facilities WHERE id = ?", (payload.facility_id,)).fetchone()
-        pri = conn.execute("SELECT * FROM medicines WHERE id = ?", (payload.primary_medicine_id,)).fetchone()
-        sub = conn.execute("SELECT * FROM medicines WHERE id = ?", (payload.substitute_medicine_id,)).fetchone()
-        if not fac or not pri or not sub:
-            raise HTTPException(status_code=404, detail="Facility or medicine not found.")
-
-        rule = conn.execute(
-            """
-            SELECT * FROM therapeutic_substitutes
-            WHERE primary_medicine_id = ? AND substitute_medicine_id = ?
-            """,
-            (payload.primary_medicine_id, payload.substitute_medicine_id),
-        ).fetchone()
-        if not rule:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No approved clinical equivalence rule exists for this medicine pair.",
-            )
-
-        ratio = float(rule["conversion_ratio"])
-        sub_qty_needed = round(payload.primary_quantity_equivalent * ratio, 4)
-        sub_batches = conn.execute(
-            """
-            SELECT * FROM batches
-            WHERE facility_id = ? AND medicine_id = ? AND quantity > 0
-            ORDER BY expiry_date ASC, id ASC
-            """,
-            (payload.facility_id, payload.substitute_medicine_id),
-        ).fetchall()
-        total_sub_avail = sum(float(b["quantity"]) for b in sub_batches)
-        if total_sub_avail < sub_qty_needed:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Insufficient {sub['name']} stock at {fac['name']}: {total_sub_avail:g} available, {sub_qty_needed:g} required.",
-            )
-
-        remaining = sub_qty_needed
-        for b in sub_batches:
-            if remaining <= 0:
-                break
-            b_qty = float(b["quantity"])
-            take = min(b_qty, remaining)
-            conn.execute(
-                "UPDATE batches SET quantity = ? WHERE id = ?",
-                (round(b_qty - take, 4), int(b["id"])),
-            )
-            remaining = round(remaining - take, 4)
-
-        now = utc_now_iso()
-        cur = conn.execute(
-            """
-            INSERT INTO substitution_approvals (
-                facility_id, primary_medicine_id, substitute_medicine_id,
-                primary_quantity_equivalent, substitute_quantity_allocated,
-                dose_rule, pharmacist_notes, approved_by_user_id, approved_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                payload.facility_id,
-                payload.primary_medicine_id,
-                payload.substitute_medicine_id,
-                payload.primary_quantity_equivalent,
-                sub_qty_needed,
-                rule["dose_rule"],
-                payload.pharmacist_notes.strip(),
-                current_user.id,
-                now,
-            ),
-        )
-        swap_id = int(cur.lastrowid)
-
-        record_audit_log(
-            conn,
-            event_type="SUBSTITUTION_APPROVED",
-            entity_type="substitution_approval",
-            entity_id=swap_id,
-            user_id=current_user.id,
-            user_name=current_user.full_name,
-            user_role=current_user.role,
-            facility_id=payload.facility_id,
-            summary=(
-                f"Approved therapeutic swap at {fac['name']}: {sub_qty_needed:g} {sub['unit']} of {sub['name']} "
-                f"substituting for {payload.primary_quantity_equivalent:g} {pri['unit']} of {pri['name']}"
-            ),
-            details={
-                "swap_id": swap_id,
-                "dose_rule": rule["dose_rule"],
-                "pharmacist_notes": payload.pharmacist_notes.strip(),
-                "conversion_ratio": ratio,
-            },
-        )
-        return {
-            "swap_id": swap_id,
-            "facility_name": fac["name"],
-            "primary_medicine_name": pri["name"],
-            "substitute_medicine_name": sub["name"],
-            "primary_quantity_equivalent": payload.primary_quantity_equivalent,
-            "substitute_quantity_allocated": sub_qty_needed,
-            "dose_rule": rule["dose_rule"],
-            "pharmacist_notes": payload.pharmacist_notes.strip(),
-            "approved_by": current_user.full_name,
-            "approved_at": now,
-        }
-
-
-def create_procurement_order(
-    payload: CreateProcurementOrderRequest,
-    current_user: UserResponse,
-) -> dict[str, Any]:
-    """Create a persisted purchase order in SQLite and log user attribution."""
-    with get_db() as conn:
-        fac = conn.execute("SELECT * FROM facilities WHERE id = ?", (payload.facility_id,)).fetchone()
-        med = conn.execute("SELECT * FROM medicines WHERE id = ?", (payload.medicine_id,)).fetchone()
-        if not fac or not med:
-            raise HTTPException(status_code=404, detail="Facility or medicine not found.")
-
-        plan = compute_procurement_plan(conn, prefs=current_user.preferences)
-        plan_row = next(
-            (p for p in plan if p["facility_id"] == payload.facility_id and p["medicine_id"] == payload.medicine_id),
-            None,
-        )
-        rop = float(plan_row["reorder_point"]) if plan_row else 0.0
-        unit_cost = float(med["unit_cost_inr"])
-        total_cost = round(payload.quantity * unit_cost, 2)
-        now = utc_now_iso()
-
-        cur = conn.execute(
-            """
-            INSERT INTO procurement_orders (
-                facility_id, medicine_id, quantity, reorder_point,
-                unit_cost_inr, total_cost_inr, status, rationale,
-                approved_by_user_id, approved_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'ORDERED', ?, ?, ?)
-            """,
-            (
-                payload.facility_id,
-                payload.medicine_id,
-                payload.quantity,
-                rop,
-                unit_cost,
-                total_cost,
-                payload.rationale,
-                current_user.id,
-                now,
-            ),
-        )
-        order_id = int(cur.lastrowid)
-
-        record_audit_log(
-            conn,
-            event_type="PROCUREMENT_ORDERED",
-            entity_type="procurement_order",
-            entity_id=order_id,
-            user_id=current_user.id,
-            user_name=current_user.full_name,
-            user_role=current_user.role,
-            facility_id=payload.facility_id,
-            summary=(
-                f"Approved PO #{order_id} for {payload.quantity:g} {med['unit']} of {med['name']} "
-                f"at {fac['name']} (₹{total_cost:,.0f})"
-            ),
-            details={
-                "order_id": order_id,
-                "facility": fac["name"],
-                "medicine": med["name"],
-                "quantity": payload.quantity,
-                "reorder_point": rop,
-                "total_cost_inr": total_cost,
-            },
-        )
-
-        return {
-            "order_id": order_id,
-            "facility_name": fac["name"],
-            "medicine_name": med["name"],
-            "quantity": payload.quantity,
-            "total_cost_inr": total_cost,
-            "status": "ORDERED",
-            "approved_by": current_user.full_name,
-            "approved_at": now,
-        }
-
-
-def receive_procurement_order(order_id: int, current_user: UserResponse) -> dict[str, Any]:
-    """Mark an ORDERED purchase order as RECEIVED and insert fresh batch stock."""
-    with get_db() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        order = conn.execute(
-            "SELECT * FROM procurement_orders WHERE id = ?", (order_id,)
-        ).fetchone()
-        if not order:
-            raise HTTPException(status_code=404, detail="Procurement order not found.")
-        if order["status"] == "RECEIVED":
-            raise HTTPException(status_code=400, detail="Order has already been received.")
-
-        fac = conn.execute("SELECT * FROM facilities WHERE id = ?", (order["facility_id"],)).fetchone()
-        med = conn.execute("SELECT * FROM medicines WHERE id = ?", (order["medicine_id"],)).fetchone()
-        now = utc_now_iso()
-        exp_date = (date.today() + timedelta(days=365)).isoformat()
-        batch_code = f"PO-{order_id:04d}-{med['code']}"
-
-        conn.execute(
-            "UPDATE procurement_orders SET status = 'RECEIVED', received_at = ? WHERE id = ?",
-            (now, order_id),
-        )
-        batch_cur = conn.execute(
-            """
-            INSERT INTO batches (
-                batch_code, facility_id, medicine_id, quantity,
-                expiry_date, received_at, source_info
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                batch_code,
-                int(order["facility_id"]),
-                int(order["medicine_id"]),
-                float(order["quantity"]),
-                exp_date,
-                now,
-                f"Supplier Delivery (PO #{order_id})",
-            ),
-        )
-        record_audit_log(
-            conn,
-            event_type="PROCUREMENT_RECEIVED",
-            entity_type="procurement_order",
-            entity_id=order_id,
-            user_id=current_user.id,
-            user_name=current_user.full_name,
-            user_role=current_user.role,
-            facility_id=int(order["facility_id"]),
-            summary=(
-                f"Received PO #{order_id}: +{float(order['quantity']):g} {med['unit']} of {med['name']} "
-                f"into batch {batch_code} at {fac['name']}"
-            ),
-            details={"batch_id": int(batch_cur.lastrowid), "batch_code": batch_code, "expiry_date": exp_date},
-        )
-        return {
-            "order_id": order_id,
-            "status": "RECEIVED",
-            "batch_code": batch_code,
-            "quantity": float(order["quantity"]),
-            "expiry_date": exp_date,
-        }
-
-
-def consume_stock_fefo(payload: ConsumeStockRequest, current_user: UserResponse) -> dict[str, Any]:
-    """Deduct dispensed stock strictly following FEFO (earliest expiry batch first)."""
-    with get_db() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        fac = conn.execute("SELECT * FROM facilities WHERE id = ?", (payload.facility_id,)).fetchone()
-        med = conn.execute("SELECT * FROM medicines WHERE id = ?", (payload.medicine_id,)).fetchone()
-        if not fac or not med:
-            raise HTTPException(status_code=404, detail="Facility or medicine not found.")
-
-        batches = conn.execute(
-            """
-            SELECT * FROM batches
-            WHERE facility_id = ? AND medicine_id = ? AND quantity > 0
-            ORDER BY expiry_date ASC, id ASC
-            """,
-            (payload.facility_id, payload.medicine_id),
-        ).fetchall()
-        total_avail = sum(float(b["quantity"]) for b in batches)
-        if total_avail < payload.quantity:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Insufficient stock to dispense {payload.quantity:g} {med['unit']} ({total_avail:g} available).",
-            )
-
-        remaining = payload.quantity
-        deducted_batches: list[dict[str, Any]] = []
-        for b in batches:
-            if remaining <= 0:
-                break
-            b_qty = float(b["quantity"])
-            take = min(b_qty, remaining)
-            conn.execute(
-                "UPDATE batches SET quantity = ? WHERE id = ?",
-                (round(b_qty - take, 4), int(b["id"])),
-            )
-            deducted_batches.append({"batch_code": b["batch_code"], "deducted": round(take, 2)})
-            remaining = round(remaining - take, 4)
-
-        record_audit_log(
-            conn,
-            event_type="STOCK_CONSUMED",
-            entity_type="inventory",
-            entity_id=payload.medicine_id,
-            user_id=current_user.id,
-            user_name=current_user.full_name,
-            user_role=current_user.role,
-            facility_id=payload.facility_id,
-            summary=f"Dispensed {payload.quantity:g} {med['unit']} of {med['name']} at {fac['name']} (FEFO)",
-            details={"batches": deducted_batches},
-        )
-        return {
-            "facility_name": fac["name"],
-            "medicine_name": med["name"],
-            "dispensed_quantity": payload.quantity,
-            "batches_used": deducted_batches,
-        }
-
-
-def update_consumption_rate(
-    payload: ConsumptionRateUpdateRequest, current_user: UserResponse
-) -> dict[str, Any]:
-    """Update daily consumption burn rate in SQLite and recalculate downstream metrics."""
-    with get_db() as conn:
-        fac = conn.execute("SELECT * FROM facilities WHERE id = ?", (payload.facility_id,)).fetchone()
-        med = conn.execute("SELECT * FROM medicines WHERE id = ?", (payload.medicine_id,)).fetchone()
-        if not fac or not med:
-            raise HTTPException(status_code=404, detail="Facility or medicine not found.")
-        now = utc_now_iso()
-        conn.execute(
-            """
-            INSERT INTO facility_consumption (facility_id, medicine_id, daily_consumption_rate, updated_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(facility_id, medicine_id)
-            DO UPDATE SET daily_consumption_rate = excluded.daily_consumption_rate, updated_at = excluded.updated_at
-            """,
-            (payload.facility_id, payload.medicine_id, payload.daily_consumption_rate, now),
-        )
-        record_audit_log(
-            conn,
-            event_type="CONSUMPTION_RATE_UPDATED",
-            entity_type="facility_consumption",
-            entity_id=payload.medicine_id,
-            user_id=current_user.id,
-            user_name=current_user.full_name,
-            user_role=current_user.role,
-            facility_id=payload.facility_id,
-            summary=(
-                f"Updated {med['name']} burn rate at {fac['name']} to "
-                f"{payload.daily_consumption_rate:g} {med['unit']}/day"
-            ),
-            details={"daily_consumption_rate": payload.daily_consumption_rate},
-        )
-        return {
-            "facility_id": payload.facility_id,
-            "medicine_id": payload.medicine_id,
-            "daily_consumption_rate": payload.daily_consumption_rate,
-        }
-
-
-def add_inventory_batch(payload: AddBatchRequest, current_user: UserResponse) -> dict[str, Any]:
-    """Add a new medicine batch to SQLite inventory."""
-    with get_db() as conn:
-        fac = conn.execute("SELECT * FROM facilities WHERE id = ?", (payload.facility_id,)).fetchone()
-        med = conn.execute("SELECT * FROM medicines WHERE id = ?", (payload.medicine_id,)).fetchone()
-        if not fac or not med:
-            raise HTTPException(status_code=404, detail="Facility or medicine not found.")
-        now = utc_now_iso()
-        cur = conn.execute(
-            """
-            INSERT INTO batches (
-                batch_code, facility_id, medicine_id, quantity,
-                expiry_date, received_at, source_info
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                payload.batch_code.strip(),
-                payload.facility_id,
-                payload.medicine_id,
-                payload.quantity,
-                payload.expiry_date,
-                now,
-                payload.source_info,
-            ),
-        )
-        batch_id = int(cur.lastrowid)
-        record_audit_log(
-            conn,
-            event_type="BATCH_ADDED",
-            entity_type="batch",
-            entity_id=batch_id,
-            user_id=current_user.id,
-            user_name=current_user.full_name,
-            user_role=current_user.role,
-            facility_id=payload.facility_id,
-            summary=(
-                f"Received batch {payload.batch_code.strip()} (+{payload.quantity:g} {med['unit']} "
-                f"of {med['name']}, exp {payload.expiry_date}) at {fac['name']}"
-            ),
-            details={"batch_id": batch_id, "expiry_date": payload.expiry_date},
-        )
-        return {
-            "batch_id": batch_id,
-            "batch_code": payload.batch_code.strip(),
-            "quantity": payload.quantity,
-            "expiry_date": payload.expiry_date,
-        }
+        cur = conn.execute("INSERT INTO transfers (medicine_id, source_facility_id, target_facility_id, source_batch_id, batch_code, quantity, expiry_date, status, rationale, days_gained_target, expiry_units_saved, transit_hours, usable_units, donor_days_before, donor_days_after, cold_chain_verified, coordinator_approved_by_id, coordinator_approved_at, approved_by_user_id, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'DISPATCHED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (payload.medicine_id, payload.source_facility_id, payload.target_facility_id, int(src_batch["id"]), src_batch["batch_code"], payload.quantity, src_batch["expiry_date"], payload.rationale, days_gained, exp_saved, guard["transit_hours"], guard["usable_units"], guard["donor_days_before"] or 0.0, guard["donor_days_after"] or 0.0, 1 if guard["cold_chain_ok"] else 0, coord_id, now if coord_id else None, current_user.id, now))
+        tid = int(cur.lastrowid)
+        challan_no = f"CHLN-{date.today().year}-{tid:04d}"
+        conn.execute("UPDATE transfers SET challan_number = ? WHERE id = ?", (challan_no, tid))
+        record_audit_log(conn, event_type="TRANSFER_APPROVED", entity_type="transfer", entity_id=tid, user_id=current_user.id, user_name=current_user.full_name, user_role=current_user.role, facility_id=payload.target_facility_id, summary=f"Approved & dispatched {payload.quantity:g} {med['unit']} of {med['name']} (batch {src_batch['batch_code']}) from {src_fac['name']} to {tgt_fac['name']}", details={"challan_number": challan_no, "usable_units": guard["usable_units"], "expiry_units_saved": exp_saved})
+        return {"transfer_id": tid, "challan_number": challan_no, "status": "DISPATCHED", "medicine_name": med["name"], "batch_code": src_batch["batch_code"], "quantity": payload.quantity, "usable_units": guard["usable_units"], "viability_status": guard["viability_status"], "viability_reason": guard["viability_reason"], "donor_days_before": guard["donor_days_before"], "donor_days_after": guard["donor_days_after"], "cold_chain_status": guard["cold_chain_status"], "source_facility_name": src_fac["name"], "target_facility_name": tgt_fac["name"], "target_days_before": b_days, "target_days_after": a_days, "days_gained_target": days_gained, "expiry_units_saved": exp_saved, "approved_by": current_user.full_name, "approved_at": now}
